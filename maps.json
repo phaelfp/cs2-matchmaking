@@ -1,0 +1,52 @@
+[
+  {
+    "id": "de_mirage",
+    "name": "Mirage",
+    "activePool": true
+  },
+  {
+    "id": "de_inferno",
+    "name": "Inferno",
+    "activePool": true
+  },
+  {
+    "id": "de_nuke",
+    "name": "Nuke",
+    "activePool": true
+  },
+  {
+    "id": "de_ancient",
+    "name": "Ancient",
+    "activePool": true
+  },
+  {
+    "id": "de_anubis",
+    "name": "Anubis",
+    "activePool": true
+  },
+  {
+    "id": "de_dust2",
+    "name": "Dust II",
+    "activePool": true
+  },
+  {
+    "id": "de_vertigo",
+    "name": "Vertigo",
+    "activePool": false
+  },
+  {
+    "id": "de_cache",
+    "name": "Cache",
+    "activePool": true
+  },
+  {
+    "id": "de_overpass",
+    "name": "Overpass",
+    "activePool": false
+  },
+  {
+    "id": "de_train",
+    "name": "Train",
+    "activePool": false
+  }
+]
