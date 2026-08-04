@@ -17,7 +17,8 @@ const io = new Server(httpServer);
 const PORT = process.env.PORT || 3000;
 const STEAM_API_KEY = process.env.STEAM_API_KEY || 'SUA_STEAM_API_KEY';
 const RCON_PASSWORD = process.env.RCON_PASSWORD || 'SUA_RCON_PASSWORD';
-const REALM_URL = process.env.REALM_URL || 'https://cs2.rfpereira.dev.br';
+
+const REALM_URL = process.env.REALM_URL || 'https://cs.server.com';
 // Tamanho total do lobby (5 CT + 5 TR). Configurável via .env (MAX_USER).
 const MAX_USER = parseInt(process.env.MAX_USER, 10) || 10;
 const CS2_PUBLIC_ADDR = process.env.CS2_PUBLIC_ADDR || 'cs.server.com:27015';
@@ -81,7 +82,9 @@ const VETO_PHASE_ORDER = ['ct_ban', 'tr_ban', 'ct_pick', 'done'];
 const VETO_PHASE_CONFIG = {
   ct_ban: { team: 'CT', count: 2, action: 'ban' },
   tr_ban: { team: 'TR', count: 3, action: 'ban' },
-  ct_pick: { team: 'CT', count: 1, action: 'pick' }
+  // CT bane o penúltimo mapa (em vez de "escolher" um) — o único que sobrar
+  // sem ser banido é o mapa jogado (ver finalizeMatch).
+  ct_pick: { team: 'CT', count: 1, action: 'ban' }
 };
 
 function actingTeamPlayers(phase) {
@@ -111,7 +114,6 @@ function publicMatchState() {
     voteCounts,
     votedCount: Object.keys(matchState.votes).length,
     requiredVotes: acting.length,
-    remainingActions: matchState.remainingActions ?? 0,
     result: matchState.result || null
   };
 }
@@ -156,50 +158,91 @@ function resolveVetoPhase() {
   });
 
   // Embaralha antes de ordenar para que empates sejam desempatados aleatoriamente
-  const candidates = shuffle(matchState.maps.filter((m) => m.status === 'active'));
+  let candidates = shuffle(matchState.maps.filter((m) => m.status === 'active'));
   candidates.sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
 
-  const chosen = candidates[0];
-  if (chosen) {
-    chosen.status = cfg.action === 'ban'
-      ? (cfg.team === 'CT' ? 'banned_ct' : 'banned_tr')
-      : 'picked';
-  }
-
-  matchState.remainingActions = (matchState.remainingActions || 0) - 1;
-  matchState.votes = {};
-
-  if (matchState.remainingActions > 0) {
-    broadcastMatchState();
-    return;
-  }
+  const chosen = candidates.slice(0, cfg.count);
+  chosen.forEach((m) => {
+    m.status = cfg.action === 'ban' ? (cfg.team === 'CT' ? 'banned_ct' : 'banned_tr') : 'picked';
+  });
 
   const idx = VETO_PHASE_ORDER.indexOf(matchState.phase);
   matchState.phase = VETO_PHASE_ORDER[idx + 1];
+  matchState.votes = {};
+
   if (matchState.phase === 'done') {
     finalizeMatch();
   } else {
-    matchState.remainingActions = VETO_PHASE_CONFIG[matchState.phase].count;
     broadcastMatchState();
   }
 }
 
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Reconecta ao RCON com algumas tentativas — logo após um "changelevel" o
+// servidor fica ocupado carregando o mapa por alguns segundos e recusa
+// conexões novas nesse meio tempo.
+async function connectRconWithRetry(maxAttempts = 6, delayMs = 2000) {
+  let lastError;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const rcon = new Rcon({ host: CS2_SERVER.host, port: CS2_SERVER.port });
+    try {
+      await rcon.authenticate(CS2_SERVER.password);
+      return rcon;
+    } catch (error) {
+      lastError = error;
+      try { await rcon.disconnect(); } catch (_) {}
+      await wait(delayMs);
+    }
+  }
+  throw lastError;
+}
+
+// Fica perguntando "status" ao RCON até a resposta indicar que o servidor
+// já está no mapa esperado, em vez de confiar num tempo fixo de espera
+// (mapas mais pesados podem demorar bem mais que 8s pra carregar).
+async function waitForMapChange(mapId, { timeoutMs = 30000, intervalMs = 2000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const rcon = await connectRconWithRetry(3, 1500);
+      const status = await rcon.execute('status');
+      await rcon.disconnect();
+      if (status && status.toLowerCase().includes(mapId.toLowerCase())) {
+        return true;
+      }
+    } catch (_) {
+      // servidor provavelmente ainda no meio do carregamento do mapa, tenta de novo
+    }
+    await wait(intervalMs);
+  }
+  return false;
+}
+
 // --- FUNÇÃO RCON ---
+// O MatchZy só troca de mapa automaticamente ENTRE mapas de uma série já em
+// andamento (fim de mapa -> próximo mapa). Na primeira carga de uma partida,
+// o servidor precisa já estar no mapa certo antes de chamarmos
+// matchzy_loadmatch_url, senão a partida é criada em cima do mapa que já
+// estava rodando. Por isso damos um "changelevel" explícito antes.
 async function sendRconLoadMatch(matchId, mapId) {
   try {
     // 1) Troca para o mapa escolhido no veto
     const rconChangeMap = await connectRconWithRetry();
     console.log(`Conectado ao RCON — trocando mapa para ${mapId}...`);
-    // Se o mapa vier de uma workshop collection (ex: remakes como de_cache
-    // em alguns setups), troque este comando para:
-    //   ds_workshop_changelevel <workshop_id>
-    // "changelevel" funciona para os mapas nativos do CS2 (mirage, inferno,
-    // nuke, ancient, anubis, dust2, vertigo, train).
-    await rconChangeMap.execute(`changelevel ${mapId}`);
+    // Se o mapa vier de uma workshop collection (ex: remakes não-oficiais),
+    // troque este comando para: ds_workshop_changelevel <workshop_id>
+    const changeLevelResponse = await rconChangeMap.execute(`changelevel ${mapId}`);
+    console.log('Resposta do changelevel:', changeLevelResponse);
     await rconChangeMap.disconnect();
 
-    // 2) Espera o mapa terminar de carregar antes de mandar o próximo comando
-    await wait(parseInt(process.env.CS2_CHANGELEVEL_DELAY_MS, 10) || 8000);
+    // 2) Espera ativamente o mapa terminar de carregar (em vez de um sleep fixo)
+    const mapLoaded = await waitForMapChange(mapId);
+    if (!mapLoaded) {
+      console.warn(`Aviso: não consegui confirmar a troca para ${mapId} em 30s. Tentando carregar a partida mesmo assim.`);
+    }
 
     // 3) Agora sim carrega a partida (times + integração MatchZy)
     const rcon = await connectRconWithRetry();
@@ -208,10 +251,28 @@ async function sendRconLoadMatch(matchId, mapId) {
     const matchUrl = `${REALM_URL}/api/match/${matchId}`;
     const response = await rcon.execute(`matchzy_loadmatch_url "${matchUrl}"`);
     console.log('Url:', matchUrl);
-    console.log('Resposta do MatchZy:', response);
-
+    console.log('Resposta imediata do RCON (pode não refletir o resultado final):', response);
     await rcon.disconnect();
-    return true;
+
+    // O carregamento real acontece de forma assíncrona no servidor de jogo,
+    // depois da resposta imediata do RCON — por isso esperamos um pouco e
+    // conferimos o estado de verdade em vez de confiar na resposta acima.
+    await wait(5000);
+    let statusResponse = null;
+    try {
+      const statusRcon = await connectRconWithRetry(3, 1500);
+      statusResponse = await statusRcon.execute('get5_status');
+      await statusRcon.disconnect();
+      console.log('Estado do torneio após o load (get5_status):', statusResponse);
+    } catch (statusError) {
+      console.warn('Não consegui consultar get5_status:', statusError.message);
+    }
+
+    // Se o comando nem existir nessa versão do plugin, não dá pra confirmar
+    // por aqui — não trata como falha, só fica sem esse diagnóstico extra.
+    const commandMissing = statusResponse && /unknown command/i.test(statusResponse);
+    const failed = statusResponse && !commandMissing && /"matchid"\s*:\s*null|error/i.test(statusResponse);
+    return !failed;
   } catch (error) {
     console.error('Erro na conexão RCON:', error);
     return false;
@@ -219,11 +280,19 @@ async function sendRconLoadMatch(matchId, mapId) {
 }
 
 async function finalizeMatch() {
-  const pickedMap = matchState.maps.find((m) => m.status === 'picked');
-  // fallback de segurança: se por algum motivo não sobrou um mapa "picked", usa o primeiro ativo restante
-  const finalMap = pickedMap ? pickedMap.id : matchState.maps.find((m) => m.status === 'active').id;
+  // Depois do último ban do CT, deve sobrar exatamente 1 mapa "active" —
+  // esse é o mapa jogado. Marcamos como "picked" só pra UI mostrar bonito.
+  const remainingMap = matchState.maps.find((m) => m.status === 'active');
+  if (remainingMap) remainingMap.status = 'picked';
 
-  const matchId = `match_${Date.now()}`;
+  const pickedMap = matchState.maps.find((m) => m.status === 'picked');
+  // fallback de segurança: se por algum motivo não sobrou nenhum, evita quebrar
+  const finalMap = pickedMap ? pickedMap.id : matchState.maps[0].id;
+
+  // Em segundos (não ms): timestamp em ms estoura o limite de int32 que o
+  // MatchZy espera pro campo "matchid" (por isso o erro "matchid should be
+  // an integer!" mesmo o valor sendo um número).
+  const matchId = `match_${Math.floor(Date.now() / 1000)}`;
   const teamCT_Rcon = {};
   const teamTR_Rcon = {};
   matchState.teamCT.forEach((p) => { teamCT_Rcon[p.id] = p.displayName; });
@@ -246,26 +315,6 @@ async function finalizeMatch() {
   broadcastMatchState();
 }
 
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function connectRconWithRetry(maxAttempts = 6, delayMs = 2000) {
-  let lastError;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const rcon = new Rcon({ host: CS2_SERVER.host, port: CS2_SERVER.port });
-    try {
-      await rcon.authenticate(CS2_SERVER.password);
-      return rcon;
-    } catch (error) {
-      lastError = error;
-      try { await rcon.disconnect(); } catch (_) {}
-      await wait(delayMs);
-    }
-  }
-  throw lastError;
-}
-
 // --- 2. ENDPOINT HTTP PARA O MATCHZY CONSULTAR A PARTIDA ---
 app.get('/api/match/:matchId', (req, res) => {
   const match = activeMatches.get(req.params.matchId);
@@ -275,6 +324,8 @@ app.get('/api/match/:matchId', (req, res) => {
   }
 
   const matchZyJson = {
+    // O MatchZy espera "matchid" como número, não como string — por isso
+    // extraímos só a parte numérica do nosso id interno "match_<timestamp>".
     matchid: parseInt(match.id.toString().replace('match_', ''), 10),
     num_maps: 1,
     maplist: [match.map],
@@ -292,6 +343,7 @@ app.get('/api/match/:matchId', (req, res) => {
       players: match.teamTR
     }
   };
+  console.log(matchZyJson);
   res.json(matchZyJson);
 });
 
@@ -301,8 +353,29 @@ app.get('/api/match/:matchId', (req, res) => {
 app.get('/auth/steam', passport.authenticate('steam', { failureRedirect: '/' }));
 
 app.get('/auth/steam/return',
-  (req, res, next) => { console.log('DEBUG url:', req.url, '| originalUrl:', req.originalUrl); next(); },
-  passport.authenticate('steam', { failureRedirect: '/' }),
+  // Bots/scanners batem nessa rota com parâmetros openid.* aleatórios.
+  // Filtra rápido antes de gastar uma verificação de assinatura com isso.
+  (req, res, next) => {
+    if (
+      req.query['openid.op_endpoint'] !== 'https://steamcommunity.com/openid/login' ||
+      req.query['openid.mode'] !== 'id_res'
+    ) {
+      return res.redirect('/');
+    }
+    next();
+  },
+  (req, res, next) => {
+    passport.authenticate('steam', (err, user) => {
+      if (err || !user) {
+        console.log('Login Steam falhou na verificação (provável bot/scanner ou tentativa expirada).');
+        return res.redirect('/');
+      }
+      req.logIn(user, (loginErr) => {
+        if (loginErr) return res.redirect('/');
+        next();
+      });
+    })(req, res, next);
+  },
   (req, res) => {
     const exists = lobbyPlayers.some(p => p.id === req.user.id);
     if (!exists && lobbyPlayers.length < MAX_USER && !matchState) {
@@ -377,7 +450,6 @@ io.on('connection', (socket) => {
       maps: activeMaps,
       phase: 'ct_ban',
       votes: {},
-      remainingActions: VETO_PHASE_CONFIG.ct_ban.count,
       result: null
     };
 
