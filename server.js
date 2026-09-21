@@ -171,7 +171,14 @@ function resolveVetoPhase() {
   matchState.votes = {};
 
   if (matchState.phase === 'done') {
-    finalizeMatch();
+    // Avisa imediatamente todos os jogadores que o veto terminou.
+    // Nesse momento result ainda será null, então o front-end exibirá o loading.
+    broadcastMatchState();
+
+    // Prepara o servidor de forma assíncrona.
+    finalizeMatch().catch((error) => {
+      console.error('Erro ao finalizar a partida:', error);
+    });
   } else {
     broadcastMatchState();
   }

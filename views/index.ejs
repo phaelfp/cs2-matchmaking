@@ -2,211 +2,153 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>CS2 Matchmaking Lobby</title>
-  <style>
-    body { font-family: Arial, sans-serif; background: #1b2838; color: #fff; margin: 20px; }
-    .container { max-width: 900px; margin: 0 auto; }
-    .card { background: #171a21; padding: 20px; border-radius: 8px; margin-bottom: 20px; }
-    .players-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
-    .player-card { background: #2a475e; padding: 10px; text-align: center; border-radius: 4px; }
-    .player-card img { width: 50px; border-radius: 50%; }
-    .btn { background: #66c0f4; color: #000; padding: 10px 20px; text-decoration: none; font-weight: bold; border-radius: 4px; border: none; cursor: pointer; }
-    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .teams-container { display: flex; justify-content: space-between; gap: 20px; }
-    .team-ct { width: 48%; border-top: 4px solid #5d79ae; background: #101822; padding: 15px; }
-    .team-tr { width: 48%; border-top: 4px solid #de9b35; background: #101822; padding: 15px; }
-    .phase-banner { background: #2a475e; padding: 12px 15px; border-radius: 6px; margin-bottom: 15px; font-weight: bold; }
-    .maps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin: 15px 0; }
-    .map-btn { background: #2a475e; color: #fff; border: 2px solid transparent; border-radius: 6px; padding: 12px 8px; cursor: pointer; text-align: center; font-weight: bold; }
-    .map-btn:hover:not(:disabled) { border-color: #66c0f4; }
-    .map-btn:disabled { cursor: not-allowed; opacity: 0.55; }
-    .map-btn.banned_ct { background: #3a2a2a; text-decoration: line-through; }
-    .map-btn.banned_tr { background: #3a2a2a; text-decoration: line-through; }
-    .map-btn.picked { background: #2f6b3a; border-color: #4bd166; }
-    .map-status, .map-votes { display: block; font-size: 11px; font-weight: normal; color: #8f98a0; margin-top: 4px; }
-    #startTeamsBtn { display: none; margin-top: 15px; }
-    #matchCard, #resultCard { display: none; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Lobby privado de CS2 para partidas entre amigos.">
+  <title>CS2 PUG — Mix entre amigos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
-  <div class="container">
-    <h1>CS2 Pick-Up Game (PUG)</h1>
+  <main class="app">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Página inicial">
+        <div><div class="brand-mark">CS2 <span>PUG</span></div><small>Private Matchmaking</small></div>
+      </a>
 
-    <div class="card">
-      <% if (!user) { %>
-        <a href="/auth/steam" class="btn">Entrar com a Steam</a>
-      <% } else { %>
-        <p>Conectado como: <strong><%= user.displayName %></strong> (SteamID64: <%= user.id %>)</p>
-        <a href="/logout" style="color: #c35c5c;">Sair</a>
-      <% } %>
-    </div>
+      <nav class="stepper" aria-label="Etapas da partida">
+        <div class="step active" data-stage="lobby">Lobby</div>
+        <div class="step" data-stage="teams">Sorteio</div>
+        <div class="step" data-stage="veto">Ban/Pick</div>
+        <div class="step" data-stage="connect">Conectar</div>
+        <div class="step" data-stage="game">Em jogo</div>
+      </nav>
 
-    <div class="card">
-      <h2>Lobby (<span id="lobbyCount"><%= players.length %>/<%= total_lobby %></span> Jogadores)</h2>
-      <div class="players-grid" id="lobbyGrid">
-        <% players.forEach(p => { %>
-          <div class="player-card">
-            <img src="<%= p.avatar %>" alt="avatar">
-            <p style="font-size: 12px; margin: 5px 0 0 0;"><%= p.displayName %></p>
+      <div class="user-area">
+        <% if (user) { %>
+          <img class="user-avatar" src="<%= user._json && user._json.avatarfull ? user._json.avatarfull : '' %>" alt="Avatar Steam">
+          <div class="user-name-wrap"><div class="user-name"><%= user.displayName %></div><div class="user-status">Online</div></div>
+          <a class="icon-btn" href="/logout" title="Sair">↪</a>
+        <% } else { %>
+          <a class="btn btn-steam" href="/auth/steam">Entrar com Steam</a>
+        <% } %>
+      </div>
+    </header>
+
+    <section class="hero" aria-label="Lobby">
+      <aside class="panel lobby-summary <%= players.length === total_lobby ? 'complete' : '' %>" id="lobbySummary">
+        <div class="eyebrow" id="summaryEyebrow"><%= players.length === total_lobby ? 'Lobby completo' : 'Lobby aberto' %></div>
+        <h1 id="summaryTitle"><%= players.length === total_lobby ? 'Pronto para o sorteio!' : 'Aguardando jogadores' %></h1>
+        <div class="progress-ring" id="progressRing" style="--p:<%= Math.min(100, (players.length / total_lobby) * 100) %>">
+          <div><span class="progress-value" id="lobbyCount"><%= players.length %>/<%= total_lobby %></span><span class="progress-label">jogadores</span></div>
+        </div>
+        <p id="summaryText"><%= players.length === total_lobby ? 'Todos chegaram. Sorteie as equipes para começar a fase de veto dos mapas.' : 'Convide seus amigos. A partida começa quando o lobby alcançar o número necessário de jogadores.' %></p>
+        <button id="startTeamsBtn" class="btn btn-primary <%= players.length === total_lobby && !matchState ? '' : 'hidden' %>">Sortear times</button>
+        <% if (!user) { %><a id="loginBtn" class="btn btn-steam <%= players.length === total_lobby ? 'hidden' : '' %>" href="/auth/steam">Entrar com Steam</a><% } %>
+      </aside>
+
+      <section class="panel lobby-panel">
+        <div class="section-head"><div><h2 class="section-title">Jogadores no lobby</h2><p class="section-subtitle">As vagas são atualizadas em tempo real pelo Socket.IO.</p></div>
+          <form action="/reset-lobby" method="POST"><button type="submit" class="btn btn-danger-ghost">Limpar lobby</button></form>
+        </div>
+        <div class="players-grid" id="lobbyGrid">
+          <% players.forEach(p => { %>
+            <article class="player-card <%= user && String(p.id) === String(user.id) ? 'me' : '' %>">
+              <img src="<%= p.avatar %>" alt="Avatar de <%= p.displayName %>"><strong><%= p.displayName %></strong><small class="<%= user && String(p.id) === String(user.id) ? 'me-label' : '' %>"><%= user && String(p.id) === String(user.id) ? 'Você' : 'Conectado' %></small>
+            </article>
+          <% }) %>
+          <% for (let i = players.length; i < total_lobby; i++) { %><article class="player-card empty"><div class="empty-avatar">?</div><strong>Aguardando</strong><small>Vaga disponível</small></article><% } %>
+        </div>
+        <div class="tipbar"><b>Dica</b><span>Todos precisam entrar com a Steam. Quando o lobby completar, qualquer jogador poderá iniciar o sorteio.</span></div>
+      </section>
+    </section>
+
+    <section class="panel match-stage" id="matchCard" style="<%= matchState ? 'display:block' : '' %>">
+      <div class="phase-banner"><div class="phase-main"><div class="phase-icon" id="phaseIcon">🛡️</div><div><h2 id="phaseTitle">Times definidos</h2><p id="phaseText">Prepare-se para o veto dos mapas.</p></div></div><div class="vote-counter"><small>VOTOS</small><br><strong id="voteCount">0</strong>/<span id="voteTotal">0</span></div></div>
+      <div class="teams-wrap">
+        <section class="team-card ct"><div class="team-title"><span>🛡 Counter-Terrorists</span><span>CT</span></div><div class="team-list" id="teamCTList"></div></section>
+        <div class="vs">VS</div>
+        <section class="team-card tr"><div class="team-title"><span>Terrorists 🔥</span><span>TR</span></div><div class="team-list" id="teamTRList"></div></section>
+      </div>
+      <div class="maps-section"><div class="section-head"><div><h2 class="section-title">Ban/Pick de mapas</h2><p class="section-subtitle">Vote apenas quando for a vez do seu time. O resultado aparece para todos em tempo real.</p></div></div><div class="maps-grid" id="mapsGrid"></div></div>
+    </section>
+    <section
+      class="panel server-loading"
+      id="serverLoading"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <div class="server-loading-content">
+        <div class="server-loader" aria-hidden="true">
+          <div class="server-loader-ring"></div>
+          <div class="server-loader-core">CS2</div>
+        </div>
+
+        <div class="server-loading-copy">
+          <div class="eyebrow">Veto finalizado</div>
+
+          <h2>Preparando o servidor para o game</h2>
+
+          <p id="serverLoadingMessage">
+            Aguarde enquanto configuramos o mapa e carregamos a partida no servidor.
+          </p>
+
+          <div class="loading-progress">
+            <span class="loading-progress-bar"></span>
           </div>
-        <% }) %>
-      </div>
 
-      <button id="startTeamsBtn" class="btn" style="<%= players.length === total_lobby && !matchState ? 'display:inline-block;' : '' %>">
-        Selecionar Times
-      </button>
+          <div class="loading-steps">
+            <div class="loading-step active" data-loading-step="map">
+              <span class="loading-step-icon">✓</span>
 
-      <form action="/reset-lobby" method="POST" style="margin-top: 15px;">
-        <button type="submit" style="background: none; border: none; color: #8f98a0; cursor: pointer;">Limpar Lobby</button>
-      </form>
-    </div>
+              <div>
+                <strong>Mapa definido</strong>
+                <small id="loadingMapName">Aguardando confirmação</small>
+              </div>
+            </div>
 
-    <div class="card" id="matchCard" style="<%= matchState ? 'display:block;' : '' %>">
-      <div class="phase-banner" id="phaseBanner"></div>
+            <div class="loading-step" data-loading-step="server">
+              <span class="loading-step-icon"></span>
 
-      <div class="teams-container">
-        <div class="team-ct">
-          <h3 style="color: #5d79ae;">Counter-Terrorists (CT)</h3>
-          <ul id="teamCTList"></ul>
-        </div>
-        <div class="team-tr">
-          <h3 style="color: #de9b35;">Terrorists (TR)</h3>
-          <ul id="teamTRList"></ul>
-        </div>
-      </div>
+              <div>
+                <strong>Carregando o mapa</strong>
+                <small>Enviando comandos ao servidor CS2</small>
+              </div>
+            </div>
 
-      <h3 style="margin-top: 20px;">Mapas</h3>
-      <div class="maps-grid" id="mapsGrid"></div>
-    </div>
+            <div class="loading-step" data-loading-step="match">
+              <span class="loading-step-icon"></span>
 
-    <div class="card" id="resultCard" style="border: 1px solid #66c0f4;">
-      <h2>Partida Gerada — Mapa: <span id="resultMap"></span></h2>
+              <div>
+                <strong>Configurando a partida</strong>
+                <small>Preparando times e integração com o MatchZy</small>
+              </div>
+            </div>
+          </div>
 
-      <div style="background: #000; padding: 15px; border-radius: 6px; margin-bottom: 15px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-        <div>
-          <span style="color: #8f98a0; font-size: 12px; display: block; margin-bottom: 4px;">CONECTAR NO SERVIDOR (Copie e cole no console ~):</span>
-          <code id="connectCommand" style="color: #a3e036; font-size: 16px; font-weight: bold;"></code>
-        </div>
-        <div style="display:flex; gap:8px;">
-          <button onclick="copyConnect()" class="btn" style="padding: 8px 15px; font-size: 12px;">Copiar</button>
-          <a id="steamConnectLink" class="btn" style="padding: 8px 15px; font-size: 12px;" href="#">Conectar Direto</a>
+          <div class="loading-tip">
+            <strong>Não feche esta página.</strong>
+            O comando para entrar aparecerá automaticamente assim que o servidor
+            estiver pronto.
+          </div>
         </div>
       </div>
+    </section>
+    <section class="panel result-card" id="resultCard">
+      <div class="result-grid">
+        <article class="result-box result-map"><h2>✓ Servidor pronto!</h2><div class="eyebrow">Mapa escolhido</div><div class="result-map-name" id="resultMap"></div></article>
+        <article class="result-box connect-box"><h3>Comando de conexão</h3><p>Copie e cole no console do CS2 (~)</p><code class="command" id="connectCommand"></code><div class="connect-actions"><button id="copyConnectBtn" class="btn btn-warm">Copiar</button><a id="steamConnectLink" class="btn btn-secondary" href="#">Abrir Steam</a></div></article>
+        <article class="result-box ready-box"><h3>⚠ Importante</h3><p>Depois de entrar, confirme sua presença no chat:</p><span class="ready-code">.ready</span><p>ou no console:</p><span class="ready-code">say .ready</span><p>Todos os jogadores precisam ficar READY para a partida começar.</p></article>
+      </div><p class="rcon-status" id="rconStatus"></p>
+    </section>
 
-      <p id="rconStatus" style="font-size: 13px; color: #8f98a0;"></p>
-    </div>
-  </div>
-
+    <section class="panel about"><div class="about-title">ⓘ Sobre o servidor</div><p>Este servidor foi criado por <strong>Raphael</strong> para reunir amigos e jogar partidas privadas de Counter-Strike 2 de forma simples, rápida e organizada.</p><div class="stack"><span class="tech">Node.js</span><span class="tech">Express</span><span class="tech">Socket.IO</span><span class="tech">Steam OAuth</span><span class="tech">RCON</span><span class="tech">CS2 Dedicated</span></div></section>
+    <footer class="footer"><span>CS2 PUG · Partidas privadas entre amigos</span><span>Feito com ❤️ por Raphael</span></footer>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script>window.CS2_APP = { currentUserId: <%- JSON.stringify(user ? user.id : '') %>, initialMatchState: <%- JSON.stringify(matchState) %>, totalLobby: <%- JSON.stringify(total_lobby) %>, maps: <%- JSON.stringify(maps) %> };</script>
   <script src="/socket.io/socket.io.js"></script>
-  <script>
-    const CURRENT_USER_ID = "<%= user ? user.id : '' %>";
-    const INITIAL_MATCH_STATE = <%- JSON.stringify(matchState) %>;
-
-    const socket = io();
-    if (CURRENT_USER_ID) socket.emit('identify', CURRENT_USER_ID);
-
-    const lobbyGrid = document.getElementById('lobbyGrid');
-    const lobbyCount = document.getElementById('lobbyCount');
-    const startTeamsBtn = document.getElementById('startTeamsBtn');
-    const matchCard = document.getElementById('matchCard');
-    const phaseBanner = document.getElementById('phaseBanner');
-    const teamCTList = document.getElementById('teamCTList');
-    const teamTRList = document.getElementById('teamTRList');
-    const mapsGrid = document.getElementById('mapsGrid');
-    const resultCard = document.getElementById('resultCard');
-
-    function renderLobby(data) {
-      lobbyCount.textContent = `${data.players.length}/${data.total}`;
-      lobbyGrid.innerHTML = data.players.map(p => `
-        <div class="player-card">
-          <img src="${p.avatar}" alt="avatar">
-          <p style="font-size:12px;margin:5px 0 0 0;">${p.displayName}</p>
-        </div>
-      `).join('');
-      startTeamsBtn.style.display = (data.players.length === data.total) ? 'inline-block' : 'none';
-    }
-
-    socket.on('lobby:update', renderLobby);
-    socket.on('lobby:reset', () => window.location.reload());
-
-    startTeamsBtn.addEventListener('click', () => {
-      socket.emit('lobby:startTeams');
-    });
-
-    const PHASE_LABELS = {
-      ct_ban: 'Vez do time CT vetar 2 mapas',
-      tr_ban: 'Vez do time TR vetar 3 mapas',
-      ct_pick: 'Vez do time CT vetar 1 mapa e escolher o mapa final',
-      done: 'Veto finalizado'
-    };
-
-    const MAP_STATUS_LABELS = {
-      active: '',
-      banned_ct: 'Banido pelo CT',
-      banned_tr: 'Banido pelo TR',
-      picked: 'Mapa escolhido'
-    };
-
-    function isOnActingTeam(state) {
-      if (!CURRENT_USER_ID) return false;
-      const team = (state.phase === 'tr_ban') ? state.teamTR : state.teamCT;
-      return team.some(p => p.id === CURRENT_USER_ID);
-    }
-
-    function renderMatch(state) {
-      if (!state) { matchCard.style.display = 'none'; return; }
-      matchCard.style.display = 'block';
-      startTeamsBtn.style.display = 'none';
-
-      phaseBanner.textContent = `${PHASE_LABELS[state.phase]} (${state.votedCount}/${state.requiredVotes} votaram)`;
-
-      teamCTList.innerHTML = state.teamCT.map(p => `<li>${p.displayName} <code>(${p.id})</code></li>`).join('');
-      teamTRList.innerHTML = state.teamTR.map(p => `<li>${p.displayName} <code>(${p.id})</code></li>`).join('');
-
-      const canVote = state.phase !== 'done' && isOnActingTeam(state);
-
-      mapsGrid.innerHTML = state.maps.map(m => {
-        const votes = state.voteCounts[m.id] || 0;
-        const disabled = m.status !== 'active' || !canVote;
-        return `
-          <button class="map-btn ${m.status}" data-map="${m.id}" ${disabled ? 'disabled' : ''}>
-            ${m.name}
-            <span class="map-status">${MAP_STATUS_LABELS[m.status]}</span>
-            ${m.status === 'active' ? `<span class="map-votes">${votes} voto(s)</span>` : ''}
-          </button>
-        `;
-      }).join('');
-
-      mapsGrid.querySelectorAll('.map-btn:not([disabled])').forEach(btn => {
-        btn.addEventListener('click', () => {
-          socket.emit('veto:vote', btn.dataset.map);
-        });
-      });
-
-      if (state.result) {
-        resultCard.style.display = 'block';
-        document.getElementById('connectCommand').textContent = state.result.connectCmd;
-        document.getElementById('steamConnectLink').href = state.result.steamUrl;
-        document.getElementById('resultMap').textContent = state.result.map;
-        document.getElementById('rconStatus').textContent = state.result.rconOk
-          ? 'Servidor atualizado via RCON com sucesso.'
-          : 'Falha ao atualizar o servidor via RCON — confira o console do Node.';
-      } else {
-        resultCard.style.display = 'none';
-      }
-    }
-
-    socket.on('match:state', renderMatch);
-
-    function copyConnect() {
-      const cmd = document.getElementById('connectCommand').innerText;
-      navigator.clipboard.writeText(cmd).then(() => {
-        alert('Comando de conexão copiado para a área de transferência!');
-      });
-    }
-
-    // Render inicial (server-side) antes do primeiro evento do socket chegar
-    if (INITIAL_MATCH_STATE) renderMatch(INITIAL_MATCH_STATE);
-  </script>
+  <script src="/js/app.js"></script>
 </body>
 </html>
